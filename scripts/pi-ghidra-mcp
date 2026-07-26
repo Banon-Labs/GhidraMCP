@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# MCP stdio launcher for Pi and other MCP clients.
+#
+# Configuration is intentionally environment-driven so multiple agents can use
+# different Ghidra installs and different running GhidraMCP ports at the same
+# time:
+#   GHIDRA_INSTALL_DIR=/opt/ghidra_12.1.2_PUBLIC GHIDRA_MCP_PORT=8765 scripts/pi-ghidra-mcp
+#   GHIDRA_INSTALL_DIR=/opt/ghidra_12.0.4_PUBLIC GHIDRA_MCP_PORT=8766 scripts/pi-ghidra-mcp
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BRIDGE_DIR="$REPO_DIR/mcp-bridge"
+BRIDGE="${GHIDRA_MCP_BRIDGE:-$BRIDGE_DIR/mcp_bridge}"
+HOST="${GHIDRA_MCP_HOST:-localhost}"
+PORT="${GHIDRA_MCP_PORT:-8765}"
+
+print_ghidra_version() {
+  local ghidra_dir="${GHIDRA_INSTALL_DIR:-}"
+  if [[ -z "$ghidra_dir" ]]; then
+    echo "GhidraMCP setup: GHIDRA_INSTALL_DIR is not set; Ghidra version unknown" >&2
+    return 0
+  fi
+
+  local props="$ghidra_dir/Ghidra/application.properties"
+  if [[ ! -r "$props" ]]; then
+    echo "GhidraMCP setup: Ghidra version unknown; cannot read $props" >&2
+    return 0
+  fi
+
+  local version release
+  version="$(awk -F= '$1 == "application.version" { print $2; exit }' "$props")"
+  release="$(awk -F= '$1 == "application.release.name" { print $2; exit }' "$props")"
+  echo "GhidraMCP setup: detected Ghidra ${version:-unknown}${release:+ $release} at $ghidra_dir; default port $PORT" >&2
+}
+
+has_arg() {
+  local needle="$1"
+  shift
+  for arg in "$@"; do
+    [[ "$arg" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+args=("$@")
+if ! has_arg "--host" "${args[@]}"; then
+  args+=("--host" "$HOST")
+fi
+if ! has_arg "--port" "${args[@]}"; then
+  args+=("--port" "$PORT")
+fi
+
+print_ghidra_version
+
+if [[ -x "$BRIDGE" ]]; then
+  exec "$BRIDGE" "${args[@]}"
+fi
+
+if command -v go >/dev/null 2>&1; then
+  cd "$BRIDGE_DIR"
+  exec go run . "${args[@]}"
+fi
+
+echo "GhidraMCP setup: bridge binary not found at $BRIDGE and go is not available" >&2
+exit 127

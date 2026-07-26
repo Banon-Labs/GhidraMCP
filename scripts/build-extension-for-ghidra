@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: scripts/build-extension-for-ghidra <GHIDRA_INSTALL_DIR> [gradle args...]
+
+Build the extension against one explicit Ghidra installation. This keeps builds
+for different Ghidra versions reproducible and side-by-side.
+
+examples:
+  scripts/build-extension-for-ghidra /opt/ghidra_12.1.2_PUBLIC
+  scripts/build-extension-for-ghidra /opt/ghidra_12.0.4_PUBLIC clean buildExtension
+EOF
+}
+
+if [[ $# -lt 1 || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit $([[ $# -lt 1 ]] && echo 2 || echo 0)
+fi
+
+GHIDRA_DIR="$1"
+shift
+
+if [[ ! -d "$GHIDRA_DIR" ]]; then
+  echo "not a directory: $GHIDRA_DIR" >&2
+  exit 2
+fi
+
+PROPS="$GHIDRA_DIR/Ghidra/application.properties"
+if [[ ! -r "$PROPS" ]]; then
+  echo "not a Ghidra install, missing: $PROPS" >&2
+  exit 2
+fi
+
+VERSION="$(awk -F= '$1 == "application.version" { print $2; exit }' "$PROPS")"
+RELEASE="$(awk -F= '$1 == "application.release.name" { print $2; exit }' "$PROPS")"
+echo "Building GhidraMCP for Ghidra ${VERSION:-unknown}${RELEASE:+ $RELEASE} at $GHIDRA_DIR" >&2
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_DIR"
+
+if command -v gradle >/dev/null 2>&1; then
+  GRADLE=(gradle)
+elif [[ -x "$GHIDRA_DIR/support/gradle/gradlew" ]]; then
+  GRADLE=("$GHIDRA_DIR/support/gradle/gradlew")
+else
+  echo "gradle not found and $GHIDRA_DIR/support/gradle/gradlew is not executable" >&2
+  exit 127
+fi
+
+if [[ $# -eq 0 ]]; then
+  set -- buildExtension
+fi
+
+GHIDRA_INSTALL_DIR="$GHIDRA_DIR" "${GRADLE[@]}" "$@"

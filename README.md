@@ -1,119 +1,392 @@
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/LaurieWired/GhidraMCP)](https://github.com/LaurieWired/GhidraMCP/releases)
-[![GitHub stars](https://img.shields.io/github/stars/LaurieWired/GhidraMCP)](https://github.com/LaurieWired/GhidraMCP/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/LaurieWired/GhidraMCP)](https://github.com/LaurieWired/GhidraMCP/network/members)
-[![GitHub contributors](https://img.shields.io/github/contributors/LaurieWired/GhidraMCP)](https://github.com/LaurieWired/GhidraMCP/graphs/contributors)
-[![Follow @lauriewired](https://img.shields.io/twitter/follow/lauriewired?style=social)](https://twitter.com/lauriewired)
+# GhidraMCP
 
-![ghidra_MCP_logo](https://github.com/user-attachments/assets/4986d702-be3f-4697-acce-aea55cd79ad3)
+[![Build](https://github.com/Banon-Labs/GhidraMCP/actions/workflows/build.yml/badge.svg)](https://github.com/Banon-Labs/GhidraMCP/actions/workflows/build.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
+A Ghidra extension that exposes 71 reverse-engineering tools to AI assistants through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). Open a binary in Ghidra, enable the plugin, and let Claude, Pi, or any MCP client decompile functions, rename symbols, annotate code, search for vulnerabilities, and more.
 
-# ghidraMCP
-ghidraMCP is an Model Context Protocol server for allowing LLMs to autonomously reverse engineer applications. It exposes numerous tools from core Ghidra functionality to MCP clients.
+This fork replaces the older Python HTTP bridge with the source-tree committed Java plugin + Go MCP bridge used by the 13bm branch. The old `bridge_mcp_ghidra.py` path is deprecated; new installs should use `mcp-bridge/` or `scripts/pi-ghidra-mcp`.
 
-https://github.com/user-attachments/assets/36080514-f227-44bd-af84-78e29ee1d7f9
+## Architecture
 
+```
+ AI Client (Claude Desktop / CLI)
+        |  stdio + MCP JSON-RPC
+        v
+   Go MCP Bridge  (mcp_bridge)
+        |  TCP, length-prefixed JSON-RPC
+        v
+   Ghidra Plugin  (MCPServerPlugin)
+        |
+        v
+   Ghidra Program API
+```
 
-# Features
-MCP Server + Ghidra Plugin
+The **Ghidra plugin** (Java) starts a TCP server inside Ghidra and auto-launches the **Go bridge** binary. The bridge speaks MCP over stdio to the AI client and forwards calls to the Java plugin over a local TCP socket with 4-byte length-prefixed JSON-RPC framing. Optional API-key authentication protects the TCP channel.
 
-- Decompile and analyze binaries in Ghidra
-- Automatically rename methods and data
-- List methods, classes, imports, and exports
+## Features
 
-# Installation
+- **71 MCP tools** spanning query, mutation, analysis, malware triage, IoT/embedded security, structure management, async decompilation, x86 displacement scans, and multi-instance support
+- **Easy setup** -- plugin auto-starts the bridge; use **MCP > Settings > Write to Claude Config** to configure your MCP client
+- **Cross-platform** -- prebuilt bridge binaries for Linux x86_64, Windows x86_64, macOS x86_64 and macOS ARM64
+- **Configurable** -- port, localhost-only binding, API-key auth, auto-start, bridge enable/disable via `GhidraMCP.properties`
+- **Multiple Ghidra versions** -- build against an explicit `GHIDRA_INSTALL_DIR`, and run separate MCP entries for different Ghidra versions/projects
+- **Multi-instance** -- work with multiple Ghidra windows simultaneously using per-server ports or `target_port` to route tool calls
+- **Async decompilation** -- decompile large functions without blocking; poll for results later
+- **Connection retry** -- the bridge reconnects automatically if Ghidra restarts or the connection drops
+- **Pagination** -- large result sets (functions, strings, imports, ...) support `offset`/`limit` for safe incremental retrieval
+- **CI/CD** -- automated builds, Go + Java tests, Ghidra integration tests, and auto-release when a new Ghidra version drops
 
-## Prerequisites
-- Install [Ghidra](https://ghidra-sre.org)
-- Python3
-- MCP [SDK](https://github.com/modelcontextprotocol/python-sdk)
+## Quick Start
 
-## Ghidra
-First, download the latest [release](https://github.com/LaurieWired/GhidraMCP/releases) from this repository. This contains the Ghidra plugin and Python MCP client. Then, you can directly import the plugin into Ghidra.
+### Prerequisites
 
-1. Run Ghidra
-2. Select `File` -> `Install Extensions`
-3. Click the `+` button
-4. Select the `GhidraMCP-1-2.zip` (or your chosen version) from the downloaded release
-5. Restart Ghidra
-6. Make sure the GhidraMCPPlugin is enabled in `File` -> `Configure` -> `Developer`
-7. *Optional*: Configure the port in Ghidra with `Edit` -> `Tool Options` -> `GhidraMCP HTTP Server`
+- [Ghidra](https://ghidra-sre.org/) 12.0.3+
+- Java 21+
+- An MCP-compatible AI client ([Pi](https://github.com/badlogic/pi-mono/), [Claude Desktop](https://claude.ai/download), [Claude Code](https://docs.anthropic.com/en/docs/claude-code), etc.)
 
-Video Installation Guide:
+### Install
 
+1. Download the latest release ZIP from [Releases](https://github.com/Banon-Labs/GhidraMCP/releases), or build locally with `scripts/build-extension-for-ghidra /path/to/ghidra_VERSION_PUBLIC`.
+2. In Ghidra: **File > Install Extensions > "+" > select the ZIP**
+3. Restart Ghidra
 
-https://github.com/user-attachments/assets/75f0c176-6da1-48dc-ad96-c182eb4648c3
+### Enable
 
+1. Open a project and a program (binary)
+2. **File > Configure > GhidraMCP -- check MCPServerPlugin**
+3. The plugin auto-starts the TCP server (default `localhost:8765`) and launches the bridge
 
-
-## MCP Clients
-
-Theoretically, any MCP client should work with ghidraMCP.  Three examples are given below.
-
-## Example 1: Claude Desktop
-To set up Claude Desktop as a Ghidra MCP client, go to `Claude` -> `Settings` -> `Developer` -> `Edit Config` -> `claude_desktop_config.json` and add the following:
+To configure Claude Desktop, open **MCP > Settings** and click **Write to Claude Config**. For other MCP clients, click **Copy to Clipboard** and add this to your client config:
 
 ```json
 {
   "mcpServers": {
     "ghidra": {
-      "command": "python",
-      "args": [
-        "/ABSOLUTE_PATH_TO/bridge_mcp_ghidra.py",
-        "--ghidra-server",
-        "http://127.0.0.1:8080/"
-      ]
+      "command": "/path/to/mcp_bridge",
+      "args": ["--host", "localhost", "--port", "8765"]
     }
   }
 }
 ```
 
-Alternatively, edit this file directly:
+If you have an API key set, include it in the `env` block (the plugin does this automatically):
+
+```json
+{
+  "mcpServers": {
+    "ghidra": {
+      "command": "/path/to/mcp_bridge",
+      "args": ["--host", "localhost", "--port", "8765"],
+      "env": {
+        "GHIDRA_API_KEY": "your-key-here"
+      }
+    }
+  }
+}
 ```
-/Users/YOUR_USER/Library/Application Support/Claude/claude_desktop_config.json
+
+You can also grab the snippet from Ghidra: **MCP > Copy MCP Config** (copies it to your clipboard).
+
+For Pi, `scripts/pi-ghidra-mcp` is the recommended command during local development. It prints the detected Ghidra version during MCP startup and lets different agents use different Ghidra installs/ports via environment variables:
+
+```json
+{
+  "mcpServers": {
+    "ghidra-12-1-er": {
+      "command": "/path/to/GhidraMCP/scripts/pi-ghidra-mcp",
+      "args": [],
+      "env": {
+        "GHIDRA_INSTALL_DIR": "/opt/ghidra_12.1.2_PUBLIC",
+        "GHIDRA_MCP_PORT": "8765"
+      }
+    },
+    "ghidra-12-0-fw": {
+      "command": "/path/to/GhidraMCP/scripts/pi-ghidra-mcp",
+      "args": [],
+      "env": {
+        "GHIDRA_INSTALL_DIR": "/opt/ghidra_12.0.4_PUBLIC",
+        "GHIDRA_MCP_PORT": "8766"
+      }
+    }
+  }
+}
 ```
 
-The server IP and port are configurable and should be set to point to the target Ghidra instance. If not set, both will default to localhost:8080.
+See [docs/multiple-ghidra-versions.md](docs/multiple-ghidra-versions.md) for the full multi-version setup.
 
-## Example 2: Cline
-To use GhidraMCP with [Cline](https://cline.bot), this requires manually running the MCP server as well. First run the following command:
+## Tools
 
+> **Full reference with parameters, types, and examples:** **[TOOLS.md](TOOLS.md)**
+
+The tables below give a quick overview. See [TOOLS.md](TOOLS.md) for detailed parameter docs.
+
+### Query (1-22)
+
+| Tool | Description |
+|------|-------------|
+| `list_functions` | List all functions with entry points, sizes, return types |
+| `list_classes` | List all classes / namespaces |
+| `list_imports` | List imported symbols and external dependencies |
+| `list_exports` | List exported symbols |
+| `list_namespaces` | List all namespaces |
+| `list_data_items` | List defined data (globals, constants, arrays, structs) |
+| `list_strings` | List strings with optional substring filter |
+| `search_functions_by_name` | Search functions by name substring |
+| `get_function_by_address` | Detailed info for a function at an address |
+| `get_current_address` | Address currently selected in Ghidra |
+| `get_current_function` | Function at the current cursor position |
+| `decompile_function` | Decompile by name to C pseudocode |
+| `decompile_function_by_address` | Decompile by address to C pseudocode |
+| `disassemble_function` | Raw disassembly listing for a function |
+| `scan_x86_displacements` | Scan a bounded x86 function/range for matching memory-operand displacements |
+| `get_xrefs_to` | Cross-references TO an address |
+| `get_xrefs_from` | Cross-references FROM an address |
+| `get_function_xrefs` | All xrefs (callers + callees) for a function |
+| `get_program_info` | Program metadata (arch, compiler, format, etc.) |
+| `get_memory_map` | Memory layout with segment permissions |
+| `get_variables` | Parameters and locals for a function |
+
+### Mutation (23-39)
+
+| Tool | Description |
+|------|-------------|
+| `rename_function` | Rename a function by name |
+| `rename_function_by_address` | Rename a function by address |
+| `rename_data` | Rename a data label |
+| `rename_variable` | Rename a local variable |
+| `set_decompiler_comment` | Set a decompiler-view comment |
+| `set_disassembly_comment` | Set a disassembly-view comment |
+| `set_function_prototype` | Set full function prototype |
+| `set_local_variable_type` | Change a variable's data type |
+| `set_bookmark` | Add a bookmark |
+| `remove_bookmark` | Remove a bookmark |
+| `set_equate` | Set a named constant on a scalar operand |
+| `create_structure` | Create a structure data type |
+| `create_enum` | Create an enum data type |
+| `apply_data_type` | Apply a data type at an address |
+| `set_namespace` | Set namespace or class for a function |
+| `set_calling_convention` | Set calling convention for a function |
+| `set_image_base` | Set the image base address |
+| `set_memory_permissions` | Modify memory block permissions |
+
+### Advanced Analysis (40-46)
+
+| Tool | Description |
+|------|-------------|
+| `patch_bytes` | Patch raw bytes at an address |
+| `get_basic_blocks` | Get basic blocks for a function |
+| `extract_api_call_sequences` | Extract API call sequences for security analysis |
+| `identify_user_input_sources` | Find user-input entry points |
+| `generate_call_graph` | Hierarchical call graph |
+| `identify_crypto_patterns` | Detect crypto implementations |
+| `find_obfuscated_strings` | Locate obfuscated strings |
+
+### Malware Analysis (47-54)
+
+| Tool | Description |
+|------|-------------|
+| `search_bytes` | Search for byte patterns |
+| `emulate_function` | Emulate a function |
+| `extract_iocs` | Extract indicators of compromise |
+| `find_dynamic_api_resolution` | Detect dynamic API resolution |
+| `detect_anti_analysis` | Detect anti-analysis techniques |
+| `add_external_function` | Add an external function reference |
+| `get_pe_info` | PE header details |
+| `get_elf_info` | ELF header details |
+
+### IoT / Embedded Security (55-60)
+
+| Tool | Description |
+|------|-------------|
+| `create_memory_block` | Create a memory block |
+| `detect_security_mitigations` | Detect binary security mitigations |
+| `find_format_string_vulns` | Find format-string vulnerabilities |
+| `find_rop_gadgets` | Find ROP gadgets |
+| `detect_control_flow_flattening` | Detect control-flow flattening |
+| `mark_code_coverage` | Mark code coverage regions |
+
+### Utility (61-63)
+
+| Tool | Description |
+|------|-------------|
+| `get_bookmarks` | List bookmarks (optionally by address) |
+| `list_equates` | List all equates |
+| `ping` | Health-check the connection |
+
+### Multi-Instance (64)
+
+| Tool | Description |
+|------|-------------|
+| `list_ghidra_instances` | Scan ports 8765-8774 for running Ghidra instances |
+
+All tools accept an optional `target_port` parameter to route calls to a specific Ghidra instance. This lets you work with multiple binaries open in separate Ghidra windows simultaneously.
+
+### Structure Management (65-69)
+
+| Tool | Description |
+|------|-------------|
+| `get_structure` | Get full details of a structure (fields, offsets, types) |
+| `list_structures` | List all defined structures with pagination |
+| `edit_structure` | Add, insert, delete, replace, or clear fields in a structure |
+| `rename_structure` | Rename an existing structure |
+| `delete_structure` | Delete a structure data type |
+
+### Async Decompilation (70-71)
+
+| Tool | Description |
+|------|-------------|
+| `decompile_function_async` | Start async decompilation of a large function (returns task ID) |
+| `get_decompile_result` | Poll for an async decompilation result by task ID |
+
+Async decompilation is useful for large functions that may take 30+ seconds to decompile. The client can start the decompilation, continue other work, and poll for the result later.
+
+## Configuration
+
+The plugin stores settings in `GhidraMCP.properties` inside Ghidra's user settings directory:
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `port` | `8765` | TCP port for the Java server |
+| `localhost_only` | `true` | Bind to localhost only |
+| `api_key` | *(empty)* | Shared secret for bridge authentication |
+| `auto_start` | `true` | Start the server when the plugin loads |
+| `bridge_enabled` | `true` | Auto-launch the Go bridge binary |
+
+### Settings Dialog
+
+Open **MCP > Settings** in the Ghidra menu to configure all properties through a GUI. The dialog includes:
+
+- Editable fields for port, localhost binding, API key, auto-start, and bridge enabled
+- **Generate** button to create a cryptographically random 32-character API key
+- **Write to Claude Config** button to merge GhidraMCP into Claude Desktop's `claude_desktop_config.json`
+- **Copy to Clipboard** button to copy the MCP config JSON snippet for manual setup
+- Security warning if you enable remote access without an API key
+- Auto-restart prompt if the server is running when you save
+
+Changes are saved to disk when you click OK. You can also edit the properties file directly at the path shown in the dialog.
+
+If `auto_start` is `false`, start the server manually from **MCP > Toggle Server** in the Ghidra menu.
+
+> **Note:** The `bridge_enabled` setting is for advanced use cases -- developers debugging the bridge binary or users with a custom MCP client that talks TCP directly to the Java server. Most users should leave it enabled.
+
+## Security
+
+By default the TCP server binds to **localhost only** and has **no API key**, which is fine for local single-user use. For stricter setups:
+
+### API-Key Authentication
+
+1. Open **MCP > Settings** and click **Generate** to create a random key (or type your own)
+2. Click OK to save -- the bridge picks up the key automatically on next start
+3. On connect, the bridge sends an `authenticate` request with the key before any other calls
+4. The server rejects all non-auth requests until authentication succeeds
+5. After **3 failed attempts** the server terminates the connection
+
+The API key is passed to the bridge via the `GHIDRA_API_KEY` environment variable (not as a CLI flag) to prevent leaking it in the process argument list. When running the bridge manually, set the environment variable:
+
+```bash
+# Linux/macOS
+export GHIDRA_API_KEY="your-key-here"
+./mcp_bridge --host localhost --port 8765
+
+# Windows (PowerShell)
+$env:GHIDRA_API_KEY = "your-key-here"
+.\mcp_bridge.exe --host localhost --port 8765
 ```
-python bridge_mcp_ghidra.py --transport sse --mcp-host 127.0.0.1 --mcp-port 8081 --ghidra-server http://127.0.0.1:8080/
+
+When an API key is set, the **Write to Claude Config** and **Copy to Clipboard** buttons in the Settings dialog include the key in the `env` block automatically.
+
+### Localhost Binding
+
+With `localhost_only=true` (default), the server only accepts connections from `127.0.0.1`. Set to `false` if you need remote access (e.g., Ghidra on a headless server), but **always use an API key** when exposing the port beyond localhost.
+
+### Remote / Headless Setup
+
+GhidraMCP can serve AI clients running on a different machine. This is useful when Ghidra runs on a headless analysis server while the AI client runs elsewhere.
+
+1. Open **MCP > Settings**
+2. Uncheck **Localhost Only** to accept remote connections
+3. Click **Generate** to create an API key (always use one for remote access)
+4. Click OK and restart the server
+
+On the remote machine, configure the MCP client to point at the Ghidra host:
+
+```json
+{
+  "mcpServers": {
+    "ghidra": {
+      "command": "/path/to/mcp_bridge",
+      "args": ["--host", "ghidra-server.local", "--port", "8765"],
+      "env": {
+        "GHIDRA_API_KEY": "your-key-here"
+      }
+    }
+  }
+}
 ```
 
-The only *required* argument is the transport. If all other arguments are unspecified, they will default to the above. Once the MCP server is running, open up Cline and select `MCP Servers` at the top.
+> **Warning:** Always use an API key when exposing the server beyond localhost. Without authentication, anyone who can reach the port has full access to the Ghidra API.
 
-![Cline select](https://github.com/user-attachments/assets/88e1f336-4729-46ee-9b81-53271e9c0ce0)
+## Building from Source
 
-Then select `Remote Servers` and add the following, ensuring that the url matches the MCP host and port:
+```bash
+git clone https://github.com/13bm/GhidraMCP.git
+cd GhidraMCP
+```
 
-1. Server Name: GhidraMCP
-2. Server URL: `http://127.0.0.1:8081/sse`
+### Build the Go bridge
 
-## Example 3: 5ire
-Another MCP client that supports multiple models on the backend is [5ire](https://github.com/nanbingxyz/5ire). To set up GhidraMCP, open 5ire and go to `Tools` -> `New` and set the following configurations:
+```bash
+cd mcp-bridge
+go build -o mcp_bridge .
+cd ..
+```
 
-1. Tool Key: ghidra
-2. Name: GhidraMCP
-3. Command: `python /ABSOLUTE_PATH_TO/bridge_mcp_ghidra.py`
+### Build the Ghidra extension
 
-# Building from Source
-1. Copy the following files from your Ghidra directory to this project's `lib/` directory:
-- `Ghidra/Features/Base/lib/Base.jar`
-- `Ghidra/Features/Decompiler/lib/Decompiler.jar`
-- `Ghidra/Framework/Docking/lib/Docking.jar`
-- `Ghidra/Framework/Generic/lib/Generic.jar`
-- `Ghidra/Framework/Project/lib/Project.jar`
-- `Ghidra/Framework/SoftwareModeling/lib/SoftwareModeling.jar`
-- `Ghidra/Framework/Utility/lib/Utility.jar`
-- `Ghidra/Framework/Gui/lib/Gui.jar`
-2. Build with Maven by running:
+```bash
+export GHIDRA_INSTALL_DIR=/path/to/ghidra
+gradle buildExtension
+```
 
-`mvn clean package assembly:single`
+The extension ZIP will be in `dist/`.
 
-The generated zip file includes the built Ghidra plugin and its resources. These files are required for Ghidra to recognize the new extension.
+### Run tests
 
-- lib/GhidraMCP.jar
-- extensions.properties
-- Module.manifest
+```bash
+# Go tests
+cd mcp-bridge && go test ./... -v && cd ..
+
+# Java unit + integration tests (requires Xvfb on headless Linux)
+xvfb-run gradle test -PGHIDRA_INSTALL_DIR=$GHIDRA_INSTALL_DIR
+```
+
+## CI/CD
+
+The project uses GitHub Actions for automated builds and releases:
+
+- **`build.yml`** -- Triggered on push/PR to `master` and on tags. Runs Go tests, cross-compiles the bridge for 4 platforms, runs Java unit + Ghidra integration tests under Xvfb, builds the extension ZIP, and creates GitHub Releases on `v*` tags.
+- **`check-ghidra-release.yml`** -- Runs daily. Detects new Ghidra releases, opens a version-bump PR, auto-approves via GitHub App, and auto-merges if all tests pass.
+
+## Contributing
+
+Contributions welcome! Please open issues or submit pull requests.
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feature/my-feature`
+3. Commit your changes
+4. Push and open a Pull Request
+
+## License
+
+[Apache License 2.0](LICENSE)
+
+## Acknowledgments
+
+- [NSA / Ghidra](https://github.com/NationalSecurityAgency/ghidra)
+- [Model Context Protocol](https://modelcontextprotocol.io/)
+- [mcp-go](https://github.com/mark3labs/mcp-go) -- Go MCP SDK
+
+---
+
+*GhidraMCP is not affiliated with or endorsed by the NSA or the Ghidra project.*
